@@ -7,13 +7,22 @@ from src.lexer.lexer_framework import LexicalAnalyzerFramework
 from src.parser.slr_framework import ParserGeneratorFramework
 
 
-def run_lexer_only(er_file: Path, source_file: Path, out_tokens: Path, show_tables: bool) -> None:
+def run_lexer_only(
+    er_file: Path,
+    source_file: Path,
+    out_tokens: Path,
+    show_tables: bool,
+    out_lexical_table: Path = Path("out/tabela_lexica.txt"),
+) -> None:
     lex = LexicalAnalyzerFramework()
     lex.build_from_definitions_text(er_file.read_text(encoding="utf-8"))
+    lexical_table = lex.visualize_lexical_table()
+    out_lexical_table.parent.mkdir(parents=True, exist_ok=True)
+    out_lexical_table.write_text(lexical_table + "\n", encoding="utf-8")
     if show_tables:
         print(lex.visualize_automata())
         print()
-        print(lex.visualize_lexical_table())
+        print(lexical_table)
         print()
 
     tokens = lex.tokenize(source_file.read_text(encoding="utf-8"))
@@ -32,6 +41,7 @@ def run_integrated(
     out_tokens: Path,
     out_stack: Path,
     show_tables: bool,
+    out_lexical_table: Path = Path("out/tabela_lexica.txt"),
 ) -> None:
     reserved = [
         line.strip()
@@ -42,8 +52,11 @@ def run_integrated(
 
     lex = LexicalAnalyzerFramework()
     lex.build_from_definitions_text(er_file.read_text(encoding="utf-8"), symbol_table=sym_table)
+    lexical_table = lex.visualize_lexical_table()
+    out_lexical_table.parent.mkdir(parents=True, exist_ok=True)
+    out_lexical_table.write_text(lexical_table + "\n", encoding="utf-8")
     if show_tables:
-        print(lex.visualize_lexical_table())
+        print(lexical_table)
         print()
 
     tokens = lex.tokenize(source_file.read_text(encoding="utf-8"))
@@ -87,6 +100,8 @@ def main() -> None:
     p_lex.add_argument("--er", required=True, type=Path)
     p_lex.add_argument("--fonte", required=True, type=Path)
     p_lex.add_argument("--out", default=Path("out/tokens.txt"), type=Path)
+    p_lex.add_argument("--out-tabela-lexica", default=Path("out/tabela_lexica.txt"), type=Path,
+                       help="Arquivo de saida da tabela de analise lexica")
     p_lex.add_argument("--tabelas", action="store_true")
 
     p_full = sub.add_parser("compilar", help="Executa Lexico + TS + Sintatico SLR integrado (Trabalho 1 + 2)")
@@ -96,13 +111,18 @@ def main() -> None:
     p_full.add_argument("--fonte", required=True, type=Path)
     p_full.add_argument("--out-tokens", default=Path("out/tokens.txt"), type=Path)
     p_full.add_argument("--out-pilha", default=Path("out/pilha_execucao.txt"), type=Path)
+    p_full.add_argument("--out-tabela-lexica", default=Path("out/tabela_lexica.txt"), type=Path,
+                        help="Arquivo de saida da tabela de analise lexica")
     p_full.add_argument("--tabelas", action="store_true")
 
     args = ap.parse_args()
     if args.command == "lex":
-        run_lexer_only(args.er, args.fonte, args.out, args.tabelas)
+        run_lexer_only(args.er, args.fonte, args.out, args.tabelas, args.out_tabela_lexica)
     elif args.command == "compilar":
-        run_integrated(args.er, args.glc, args.pr, args.fonte, args.out_tokens, args.out_pilha, args.tabelas)
+        run_integrated(
+            args.er, args.glc, args.pr, args.fonte, args.out_tokens, args.out_pilha,
+            args.tabelas, args.out_tabela_lexica,
+        )
 
 
 if __name__ == "__main__":
