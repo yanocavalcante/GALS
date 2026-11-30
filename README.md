@@ -20,14 +20,19 @@
 ### Analisador Léxico (Trabalho 1)
 
 ```bash
-python -m src.main lex --er examples/lang_demo/definicoes.er --fonte examples/lang_demo/fonte_valido.ilha --tabelas
+python -m src.main lex --er examples/lang_bi/definicoes.er --fonte examples/lang_bi/valido.bi --tabelas
 ```
 
 ### 2. Testar Léxico + Tabela de Símbolos + Sintático SLR (Trabalho 1 + 2)
 
 ```bash
-python -m src.main compilar --er examples/lang_demo/definicoes.er --glc examples/lang_demo/gramatica.glc --pr examples/lang_demo/palavras_reservadas.txt --fonte examples/lang_demo/fonte_valido.ilha
+python -m src.main compilar --er examples/lang_bi/definicoes.er --glc examples/lang_bi/gramatica.glc --pr examples/lang_bi/palavras_reservadas.txt --fonte examples/lang_bi/valido.bi
 ```
+
+Os comandos `lex` e `compilar` também exportam a Tabela de Análise Léxica para
+`out/tabela_lexica.txt`, mesmo sem a opção `--tabelas`. O arquivo contém a mesma
+tabela exibida no console. Para escolher outro destino, use
+`--out-tabela-lexica caminho/tabela.txt`.
 
 O comando integrado grava a lista de tokens em `out/tokens.txt` e a pilha de execução em
 `out/pilha_execucao.txt`. Para verificar uma rejeição sintática, substitua a fonte por
