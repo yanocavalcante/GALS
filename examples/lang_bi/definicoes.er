@@ -1,0 +1,13 @@
+# Definicoes regulares da linguagem lang_bi (operacoes estritamente binarias)
+id: [a-zA-Z]([a-zA-Z] | [0-9])*
+bin: (0 | 1)+
+shl: <<
+shr: >>
+add: \+
+not: ~
+atrib: =
+ponto_virg: ;
+abre_par: \(
+fecha_par: \)
+abre_chaves: \{
+fecha_chaves: \}

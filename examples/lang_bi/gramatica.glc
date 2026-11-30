@@ -1,0 +1,18 @@
+⟨Programa⟩ ::= "inicio" "{" ⟨ListaCmd⟩ "}" "fim"
+⟨ListaCmd⟩ ::= ⟨Cmd⟩ ⟨ListaCmd⟩
+⟨ListaCmd⟩ ::= &
+⟨Cmd⟩ ::= "reg" id "=" ⟨ExprAdd⟩ ";"
+⟨Cmd⟩ ::= id "=" ⟨ExprAdd⟩ ";"
+⟨Cmd⟩ ::= "mostre" "(" ⟨ExprAdd⟩ ")" ";"
+⟨Cmd⟩ ::= "se" "(" ⟨ExprAdd⟩ ")" "entao" "{" ⟨ListaCmd⟩ "}"
+⟨Cmd⟩ ::= "enquanto" "(" ⟨ExprAdd⟩ ")" "faca" "{" ⟨ListaCmd⟩ "}"
+⟨ExprAdd⟩ ::= ⟨ExprAdd⟩ "+" ⟨ExprShift⟩
+⟨ExprAdd⟩ ::= ⟨ExprShift⟩
+⟨ExprShift⟩ ::= ⟨ExprShift⟩ "<<" ⟨ExprNot⟩
+⟨ExprShift⟩ ::= ⟨ExprShift⟩ ">>" ⟨ExprNot⟩
+⟨ExprShift⟩ ::= ⟨ExprNot⟩
+⟨ExprNot⟩ ::= "~" ⟨ExprNot⟩
+⟨ExprNot⟩ ::= ⟨Fator⟩
+⟨Fator⟩ ::= id
+⟨Fator⟩ ::= bin
+⟨Fator⟩ ::= "(" ⟨ExprAdd⟩ ")"
