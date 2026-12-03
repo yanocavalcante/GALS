@@ -1,0 +1,83 @@
+export const styles: Record<string, React.CSSProperties> = {
+  container: {
+    display: "flex",
+    flexDirection: "column",
+    height: "100%",
+  },
+  conflictsBox: {
+    background: "#450a0a",
+    color: "#fecaca",
+    borderBottom: "1px solid #7f1d1d",
+    padding: "8px 12px",
+    fontSize: 12,
+    maxHeight: 96,
+    overflowY: "auto",
+  },
+  conflictsList: {
+    margin: "4px 0 0 18px",
+    padding: 0,
+  },
+  wrapper: {
+    flex: 1,
+    width: "100%",
+    overflow: "auto",
+  },
+  table: {
+    borderCollapse: "separate",
+    borderSpacing: 0,
+    fontSize: 13,
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+    minWidth: "100%",
+  },
+  th: {
+    padding: "6px 10px",
+    textAlign: "center",
+    background: "#1e293b",
+    color: "#e2e8f0",
+    borderRight: "1px solid #334155",
+    borderBottom: "1px solid #334155",
+    whiteSpace: "nowrap",
+  },
+  groupHeader: {
+    position: "sticky",
+    top: 0,
+    zIndex: 2,
+    fontSize: 11,
+    letterSpacing: "0.08em",
+  },
+  actionGroup: {
+    background: "#172554",
+    color: "#93c5fd",
+  },
+  gotoGroup: {
+    background: "#1e1b4b",
+    color: "#c4b5fd",
+  },
+  subHeader: {
+    position: "sticky",
+    top: 29,
+    zIndex: 2,
+  },
+  stickyCorner: {
+    position: "sticky",
+    left: 0,
+    top: 0,
+    zIndex: 3,
+    background: "#0f172a",
+  },
+  stickyEstado: {
+    position: "sticky",
+    left: 0,
+    zIndex: 1,
+    background: "#1e293b",
+    color: "#f8fafc",
+    fontWeight: 700,
+  },
+  td: {
+    padding: "5px 10px",
+    textAlign: "center",
+    borderRight: "1px solid #1e293b",
+    borderBottom: "1px solid #1e293b",
+    whiteSpace: "nowrap",
+  },
+};

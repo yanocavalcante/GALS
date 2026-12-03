@@ -1,129 +1,168 @@
-import argparse
+import unicodedata
+import webview
+import os
 import sys
 from pathlib import Path
 
 from src.common.symbol_table import SymbolTable
 from src.lexer.lexer_framework import LexicalAnalyzerFramework
-from src.parser.slr_framework import ParserGeneratorFramework
+from src.parser.slr_framework import ParserGeneratorFramework, format_code_snippet
 
+FILE_FILTER = {
+    "definicoes": ("Definições ER (*.er)", "Todos os arquivos (*.*)"),
+    "gramatica": ("Gramática GLC (*.glc)", "Todos os arquivos (*.*)"),
+    "reservadas": ("Palavras Reservadas (*.txt)", "Todos os arquivos (*.*)"),
+    "codigo": ("Código fonte (*.*)",),
+}
 
-def run_lexer_only(
-    er_file: Path,
-    source_file: Path,
-    out_tokens: Path,
-    show_tables: bool,
-    out_lexical_table: Path = Path("out/tabela_lexica.txt"),
-) -> None:
-    lex = LexicalAnalyzerFramework()
-    lex.build_from_definitions_text(er_file.read_text(encoding="utf-8"))
-    lexical_table = lex.visualize_lexical_table()
-    out_lexical_table.parent.mkdir(parents=True, exist_ok=True)
-    out_lexical_table.write_text(lexical_table + "\n", encoding="utf-8")
-    if show_tables:
-        print(lex.visualize_automata())
-        print()
-        print(lexical_table)
-        print()
+class Api:
+    def __init__(self) -> None:
+        self._window: webview.Window | None = None
 
-    tokens = lex.tokenize(source_file.read_text(encoding="utf-8"))
-    lines = [t.to_lexer_str() for t in tokens]
-    out_tokens.parent.mkdir(parents=True, exist_ok=True)
-    out_tokens.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
-    for line in lines:
-        print(line)
+    def select_file(self, type: str) -> dict:
+        if not self._window: 
+            return {"cancelado": True}
+        
+        filters = FILE_FILTER.get(type, ("Todos os arquivos (*.*)",))
+        res = self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=filters)
 
+        if not res:
+            return {"cancelado": True}
 
-def run_integrated(
-    er_file: Path,
-    glc_file: Path,
-    pr_file: Path,
-    source_file: Path,
-    out_tokens: Path,
-    out_stack: Path,
-    show_tables: bool,
-    out_lexical_table: Path = Path("out/tabela_lexica.txt"),
-) -> None:
-    reserved = [
-        line.strip()
-        for line in pr_file.read_text(encoding="utf-8").splitlines()
-        if line.strip() and not line.strip().startswith("#")
-    ]
-    sym_table = SymbolTable(reserved_words=reserved)
+        path = Path(res[0])
+        content = path.read_text(encoding="utf-8")
+        return {
+            "cancelado": False,
+            "path": str(path),
+            "name": path.name,
+            "content": content,
+        }
 
-    lex = LexicalAnalyzerFramework()
-    lex.build_from_definitions_text(er_file.read_text(encoding="utf-8"), symbol_table=sym_table)
-    lexical_table = lex.visualize_lexical_table()
-    out_lexical_table.parent.mkdir(parents=True, exist_ok=True)
-    out_lexical_table.write_text(lexical_table + "\n", encoding="utf-8")
-    if show_tables:
-        print(lexical_table)
-        print()
+    def save_file(self, path: str, content: str) -> dict:
+        if not path:
+            return {"ok": False, "erro": "Nenhum arquivo vinculado para salvar."}
+        Path(path).write_text(content, encoding="utf-8")
+        return {"ok": True}
 
-    tokens = lex.tokenize(source_file.read_text(encoding="utf-8"))
-    out_tokens.parent.mkdir(parents=True, exist_ok=True)
-    out_tokens.write_text("\n".join(t.to_lexer_str() for t in tokens) + "\n", encoding="utf-8")
+    def run_analysis(self, files: dict) -> dict:
+        er_file: str = files["definicoes"]["content"]
+        glc_file: str = files["gramatica"]["content"]
+        pr_file: str = files["reservadas"]["content"]
+        source_file: str = files["codigo"]["content"]
 
-    parser_gen = ParserGeneratorFramework()
-    slr_table = parser_gen.build_from_grammar(glc_file.read_text(encoding="utf-8"))
-    if slr_table.conflicts:
-        print("AVISO - Conflitos SLR detectados:")
-        for c in slr_table.conflicts:
-            print("  -", c)
+        if not all([er_file.strip(), glc_file.strip(), source_file.strip()]):
+            return {
+                "ok": False,
+                "logs": ["Preencha ao menos definições.er, gramatica.glc e o código-fonte."],
+                "tokens": [],
+            }
+        
+        reserved = [
+            line.strip()
+            for line in pr_file.splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        sym_table = SymbolTable(reserved_words=reserved)
 
-    result = parser_gen.parse(tokens, symbol_table=sym_table)
-    stack_lines = [
-        f"Passo {st.step:>2} | Pilha: {st.stack_str} | Entrada: {st.input_str} | Ação: {st.action}"
-        for st in result.steps
-    ]
-    stack_lines.append("")
-    stack_lines.append(f"Resultado: {result.message}")
-    stack_lines.append("")
-    stack_lines.append(sym_table.format_table())
+        lex = LexicalAnalyzerFramework()
+        lex.build_from_definitions_text(er_file, symbol_table=sym_table)
+        tokens = lex.tokenize(source_file)
 
-    out_stack.parent.mkdir(parents=True, exist_ok=True)
-    out_stack.write_text("\n".join(stack_lines) + "\n", encoding="utf-8")
+        parser_gen = ParserGeneratorFramework()
+        slr_table = parser_gen.build_from_grammar(glc_file)
+        if slr_table.conflicts:
+            print("AVISO - Conflitos SLR detectados:")
+            for c in slr_table.conflicts:
+                print("  -", c)
 
-    print("\n".join(stack_lines))
-    if not result.accepted:
-        sys.exit(1)
+        result = parser_gen.parse(tokens, symbol_table=sym_table, source_code=source_file)
+        stack_lines = [
+            f"Passo {st.step:>2} | Pilha: {st.stack_str} | Entrada: {st.input_str} | Ação: {st.action}"
+            for st in result.steps
+        ]
+        stack_lines.append("")
+        stack_lines.append(f"Resultado: {result.message}")
+        stack_lines.append("")
+        stack_lines.append(sym_table.format_table())
 
+        ff = parser_gen.first_follow_to_dict()
+
+        diagnostics: list[dict] = []
+
+        # 1. Erros léxicos
+        for t in tokens:
+            if t.pattern == "erro!":
+                diagnostics.append({
+                    "severity": "error",
+                    "phase": "lexico",
+                    "file": "codigo",
+                    "message": f"Token inválido '{t.lexeme}'.",
+                    "line": t.line,
+                    "column": t.column,
+                    "length": len(t.lexeme),
+                    "found": t.lexeme,
+                    "snippet": format_code_snippet(source_file, t.line, t.column),
+                })
+
+        # 2. Conflitos SLR como avisos na aba da gramática
+        for conflito in slr_table.conflicts:
+            diagnostics.append({
+                "severity": "warning",
+                "phase": "gramatica",
+                "file": "gramatica",
+                "message": conflito,
+            })
+
+        # 3. Erro sintático (caso não haja erros léxicos e a análise falhe)
+        if not result.accepted and result.error_line is not None:
+            diagnostics.append({
+                "severity": "error",
+                "phase": "sintatico",
+                "file": "codigo",
+                "message": result.message.splitlines()[0],
+                "line": result.error_line,
+                "column": result.error_column,
+                "length": 1,
+                "expected": getattr(result, "expected", []),
+                "found": getattr(result, "found", None),
+                "snippet": format_code_snippet(
+                    source_file, result.error_line, result.error_column or 1
+                ),
+            })
+
+        return {
+            "ok": True,
+            "logs": [
+                "Analisador léxico gerado com sucesso.",
+                "Analisador sintático gerado com sucesso.",
+                "Análise concluída sem erros.",
+            ],
+            "diagnostics": diagnostics,
+            "tokens": [
+                token.to_dict() for token in tokens
+            ],
+            "slrTable": slr_table.to_dict(),
+            "first": ff["first"],
+            "follow": ff["follow"],
+            "automatoLexico": lex.automata_to_dict(),
+            "automatoLR0": parser_gen.lr0_automaton_to_dict()
+        }
+
+def resolve_view_path() -> str:
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    return str(base / "view" / "dist" / "index.html")
 
 def main() -> None:
-    # Mantem a notacao ⟨lexema, token⟩ legivel no console do Windows.
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
+    is_dev = os.getenv("DEV") == "1"
+    url = "http://localhost:5173" if is_dev else resolve_view_path()
+    print(f"DEV={is_dev} | URL={url}")
 
-    ap = argparse.ArgumentParser(description="Arcabouco GALS - INE5421 (Lexico + Sintatico SLR)")
-    sub = ap.add_subparsers(dest="command", required=True)
+    api = Api()
+    window = webview.create_window("GALS", url=url, js_api=api, width=900, height=600)
 
-    p_lex = sub.add_parser("lex", help="Executa apenas o Gerador/Analisador Lexico (Trabalho 1)")
-    p_lex.add_argument("--er", required=True, type=Path)
-    p_lex.add_argument("--fonte", required=True, type=Path)
-    p_lex.add_argument("--out", default=Path("out/tokens.txt"), type=Path)
-    p_lex.add_argument("--out-tabela-lexica", default=Path("out/tabela_lexica.txt"), type=Path,
-                       help="Arquivo de saida da tabela de analise lexica")
-    p_lex.add_argument("--tabelas", action="store_true")
+    api._window = window
 
-    p_full = sub.add_parser("compilar", help="Executa Lexico + TS + Sintatico SLR integrado (Trabalho 1 + 2)")
-    p_full.add_argument("--er", required=True, type=Path)
-    p_full.add_argument("--glc", required=True, type=Path)
-    p_full.add_argument("--pr", required=True, type=Path)
-    p_full.add_argument("--fonte", required=True, type=Path)
-    p_full.add_argument("--out-tokens", default=Path("out/tokens.txt"), type=Path)
-    p_full.add_argument("--out-pilha", default=Path("out/pilha_execucao.txt"), type=Path)
-    p_full.add_argument("--out-tabela-lexica", default=Path("out/tabela_lexica.txt"), type=Path,
-                        help="Arquivo de saida da tabela de analise lexica")
-    p_full.add_argument("--tabelas", action="store_true")
-
-    args = ap.parse_args()
-    if args.command == "lex":
-        run_lexer_only(args.er, args.fonte, args.out, args.tabelas, args.out_tabela_lexica)
-    elif args.command == "compilar":
-        run_integrated(
-            args.er, args.glc, args.pr, args.fonte, args.out_tokens, args.out_pilha,
-            args.tabelas, args.out_tabela_lexica,
-        )
-
+    webview.start(http_server=not is_dev, debug=is_dev)
 
 if __name__ == "__main__":
     main()

@@ -24,6 +24,29 @@ class DFA:
     accept_states: Dict[int, str]  # state -> token_pattern
     name: str = "AFD"
 
+    def to_dict(self) -> dict:
+        # Agrupa todos os simbolos que ligam o mesmo par (origem, destino)
+        grouped: Dict[Tuple[int, int], List[str]] = {}
+        for (src, sym), dst in self.transitions.items():
+            grouped.setdefault((src, dst), []).append(sym)
+
+        transicoes = [
+            {
+                "origem": f"q{src}",
+                "destino": f"q{dst}",
+                "simbolo": compact_symbols(syms),
+            }
+            for (src, dst), syms in sorted(grouped.items())
+        ]
+
+        return {
+            "nome": self.name,
+            "inicial": f"q{self.start_state}",
+            # Preserva o padrao de token reconhecido em cada estado final
+            "finais": {f"q{s}": pat for s, pat in sorted(self.accept_states.items())},
+            "transicoes": transicoes,
+        }
+
     def to_table_str(self) -> str:
         syms = sorted(self.alphabet)
         header = ["Estado", "Papel", *syms]
@@ -45,6 +68,43 @@ class DFA:
         sep = "-+-".join("-" * w for w in widths)
         return "\n".join([f"=== {self.name} ===", fmt(header), sep, *(fmt(r) for r in rows)])
 
+def _char_group(ch: str) -> Optional[str]:
+    if "0" <= ch <= "9":
+        return "digit"
+    if "a" <= ch <= "z":
+        return "lower"
+    if "A" <= ch <= "Z":
+        return "upper"
+    return None
+
+
+def compact_symbols(symbols: List[str]) -> str:
+    """Agrupa sequencias contiguas (0-9, a-z, A-Z) e formata espacos."""
+    especiais = {" ": "␣", "\t": "\\t", "\n": "\\n", "\r": "\\r"}
+    ordered = sorted(set(symbols))
+    parts: List[str] = []
+    i = 0
+    n = len(ordered)
+
+    while i < n:
+        ch = ordered[i]
+        grp = _char_group(ch)
+        if grp is not None:
+            j = i
+            while (
+                j + 1 < n
+                and _char_group(ordered[j + 1]) == grp
+                and ord(ordered[j + 1]) == ord(ordered[j]) + 1
+            ):
+                j += 1
+            if j - i >= 2:
+                parts.append(f"{ordered[i]}-{ordered[j]}")
+                i = j + 1
+                continue
+        parts.append(especiais.get(ch, ch))
+        i += 1
+
+    return ", ".join(parts)
 
 def expand_char_class(expr: str) -> List[str]:
     """Expande classes como [a-zA-Z] ou [0-9] em lista de caracteres."""
@@ -483,6 +543,12 @@ def determinize_nfa(nfa: NFA, priority_order: Optional[List[str]] = None, name: 
         name=name,
     )
 
+def _advance_pos(text: str, start: int, end: int, line: int, col: int) -> Tuple[int, int]:
+    segment = text[start:end]
+    newlines = segment.count("\n")
+    if newlines:
+        return line + newlines, len(segment) - segment.rfind("\n")
+    return line, col + len(segment)
 
 @dataclass
 class LexicalAnalyzerFramework:
@@ -534,15 +600,21 @@ class LexicalAnalyzerFramework:
     def tokenize(self, source_code: str) -> List[Token]:
         if not self.unified_dfa:
             raise RuntimeError("Analisador lexico nao foi gerado.")
+
         dfa = self.unified_dfa
         tokens: List[Token] = []
         i = 0
         n = len(source_code)
+        line = 1
+        col = 1
 
         while i < n:
             if source_code[i] in self.ignored_chars:
+                line, col = _advance_pos(source_code, i, i + 1, line, col)
                 i += 1
                 continue
+
+            tok_line, tok_col = line, col
 
             # Maximal munch (maior casamento possivel)
             state = dfa.start_state
@@ -565,18 +637,59 @@ class LexicalAnalyzerFramework:
                 lexeme = source_code[i:last_accept_idx]
                 if self.symbol_table is not None and last_accept_pat in SYMBOL_TABLE_PATTERNS:
                     normalized_pattern = "id" if last_accept_pat in {"id", "ID", "ident"} else last_accept_pat
-                    _, tok = self.symbol_table.insert_or_resolve(lexeme, default_pattern=normalized_pattern)
-                    tokens.append(tok)
+                    _, base_tok = self.symbol_table.insert_or_resolve(
+                        lexeme, default_pattern=normalized_pattern
+                    )
+                    # Cria nova instancia para nao sobrescrever line/column de ocorrencias anteriores na TS
+                    tokens.append(
+                        Token(
+                            lexeme=base_tok.lexeme,
+                            pattern=base_tok.pattern,
+                            attr=base_tok.attr,
+                            line=tok_line,
+                            column=tok_col,
+                        )
+                    )
                 else:
-                    tokens.append(Token(lexeme=lexeme, pattern=last_accept_pat, attr=last_accept_pat))
+                    tokens.append(
+                        Token(
+                            lexeme=lexeme,
+                            pattern=last_accept_pat,
+                            attr=last_accept_pat,
+                            line=tok_line,
+                            column=tok_col,
+                        )
+                    )
+                line, col = _advance_pos(source_code, i, last_accept_idx, line, col)
                 i = last_accept_idx
             else:
-                # Consome lexema invalido ate proximo separador ou 1 caractere
+                # 1.2: consome caracteres invalidos ate um separador ou inicio de token valido
                 err_end = i + 1
-                while err_end < n and source_code[err_end] not in self.ignored_chars:
+                while (
+                    err_end < n
+                    and source_code[err_end] not in self.ignored_chars
+                    and (dfa.start_state, source_code[err_end]) not in dfa.transitions
+                ):
                     err_end += 1
+
                 bad_lex = source_code[i:err_end]
-                tokens.append(Token(lexeme=bad_lex, pattern="erro!", attr="erro!"))
+                tokens.append(
+                    Token(
+                        lexeme=bad_lex,
+                        pattern="erro!",
+                        attr="erro!",
+                        line=tok_line,
+                        column=tok_col,
+                    )
+                )
+                line, col = _advance_pos(source_code, i, err_end, line, col)
                 i = err_end
 
         return tokens
+
+    def automata_to_dict(self) -> dict:
+        return {
+            "unificado": self.unified_dfa.to_dict() if self.unified_dfa else None,
+            "minimizados": [dfa.to_dict() for dfa in self.minimized_dfas],
+            "individuais": [dfa.to_dict() for dfa in self.individual_dfas],
+        }

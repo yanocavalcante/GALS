@@ -7,6 +7,8 @@ class Token:
     lexeme: str
     pattern: str
     attr: Optional[object] = None
+    line: int = 1
+    column: int = 1
 
     def _display_pair(self) -> Tuple[str, str]:
         """Retorna uma representacao curta para arquivos e tracos de execucao."""
@@ -27,6 +29,15 @@ class Token:
             return f"⟨id, {self.attr}⟩"
         lexeme, token = self._display_pair()
         return f"⟨{lexeme}, {token}⟩"
+
+    def to_dict(self) -> dict:
+        return {
+            "token": self.pattern, 
+            "lexema": self.lexeme, 
+            "line": self.line, 
+            "column": self.column,
+            "attr": None if self.attr is None else str(self.attr),
+        }
 
 
 @dataclass

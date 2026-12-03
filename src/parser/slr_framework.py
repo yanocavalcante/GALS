@@ -298,6 +298,20 @@ class SLRTable:
     goto_table: Dict[Tuple[int, str], int] = field(default_factory=dict)
     conflicts: List[str] = field(default_factory=list)
 
+    def to_dict(self):
+        action: dict[str, dict[str, str]] = {}
+        for (estado, simbolo), acao in self.action.items():
+            action.setdefault(str(estado), {})[simbolo] = acao
+
+        goto_table: dict[str, dict[str, int]] = {}
+        for (estado, simbolo), destino in self.goto_table.items():
+            goto_table.setdefault(str(estado), {})[simbolo] = destino
+
+        return {
+            "action": action,
+            "goto_table": goto_table,
+            "conflicts": list(self.conflicts),
+        }
 
 def build_slr_table(
     productions: List[Production],
@@ -359,7 +373,8 @@ class ParseResult:
     accepted: bool
     steps: List[ParseStep]
     message: str
-
+    error_line: Optional[int] = None
+    error_column: Optional[int] = None
 
 def map_token_to_grammar_symbol(tok: Token, symbol_table: Optional[SymbolTable], terminals: Set[str]) -> str:
     """Mapeia o token do lexico para o simbolo terminal esperado na GLC."""
@@ -375,6 +390,20 @@ def map_token_to_grammar_symbol(tok: Token, symbol_table: Optional[SymbolTable],
         return "id"
     return tok.pattern
 
+def expected_symbols_for_state(slr_table: SLRTable, state: int) -> List[str]:
+    return sorted(
+        {sym for (st, sym) in slr_table.action.keys() if st == state},
+        key=lambda s: (s == EOF_SYM, s),
+    )
+
+
+def format_code_snippet(source_code: str, line: int, col: int) -> str:
+    lines = source_code.splitlines()
+    if not (1 <= line <= len(lines)):
+        return ""
+    text = lines[line - 1]
+    pointer = " " * max(0, col - 1) + "^"
+    return f"  {line:>4} | {text}\n       | {pointer}"
 
 def parse_tokens_lr(
     tokens: List[Token],
@@ -383,23 +412,24 @@ def parse_tokens_lr(
     slr_table: SLRTable,
     terminals: Set[str],
     symbol_table: Optional[SymbolTable] = None,
+    source_code: Optional[str] = None,
 ) -> ParseResult:
     """Algoritmo 4.44 (figura 4.36) - LR Parsing."""
     # Filtra tokens de erro lexico se houver
     lex_errors = [t for t in tokens if t.pattern == "erro!"]
     if lex_errors:
-        bad = ", ".join(t.lexeme for t in lex_errors)
+        bad = ", ".join(f"'{t.lexeme}' (L{t.line}:C{t.column})" for t in lex_errors)
         return ParseResult(
             accepted=False,
             steps=[],
             message=f"Erro lexico encontrado antes da analise sintatica: {bad}",
         )
 
-    mapped_stream: List[Tuple[str, str]] = []
+    mapped_stream: List[Tuple[str, str, Optional[Token]]] = []
     for t in tokens:
         sym = map_token_to_grammar_symbol(t, symbol_table, terminals)
-        mapped_stream.append((sym, t.to_parser_str()))
-    mapped_stream.append((EOF_SYM, "$"))
+        mapped_stream.append((sym, t.to_parser_str(), t))
+    mapped_stream.append((EOF_SYM, "$", None))
 
     stack: List[object] = [0]
     cursor = 0
@@ -409,25 +439,53 @@ def parse_tokens_lr(
     while True:
         state = stack[-1]
         assert isinstance(state, int)
-        cur_sym, _ = mapped_stream[cursor]
+        cur_sym, _, cur_tok = mapped_stream[cursor]
         act = slr_table.action.get((state, cur_sym))
 
         stack_repr = " ".join(str(x) for x in stack)
-        rem_repr = " ".join(disp for _, disp in mapped_stream[cursor:])
+        rem_repr = " ".join(disp for _, disp, _ in mapped_stream[cursor:])
 
         if act is None:
+            if cur_tok is not None:
+                cur_line = cur_tok.line
+                cur_col = cur_tok.column
+                encontrado = f"'{cur_tok.lexeme}' ({cur_sym})"
+            elif tokens:
+                last = tokens[-1]
+                cur_line = last.line
+                cur_col = last.column + len(last.lexeme)
+                encontrado = "fim de arquivo ($)"
+            else:
+                cur_line, cur_col = 1, 1
+                encontrado = "fim de arquivo ($)"
+
+            expected = expected_symbols_for_state(slr_table, state)
+            expected_str = ", ".join(f"'{s}'" for s in expected)
+
+            msg = (
+                f"Erro sintatico na linha {cur_line}, coluna {cur_col}: "
+                f"encontrado {encontrado}, esperado: {expected_str}."
+            )
+
+            if source_code:
+                snippet = format_code_snippet(source_code, cur_line, cur_col)
+                if snippet:
+                    msg = f"{msg}\n{snippet}"
+
             steps.append(
                 ParseStep(
                     step=step_num,
                     stack_str=stack_repr,
                     input_str=rem_repr,
-                    action=f"ERRO SINTATICO (esperado em estado {state} para '{cur_sym}')",
+                    action=f"ERRO SINTATICO L{cur_line}:C{cur_col} (esperado: {expected_str})",
                 )
             )
             return ParseResult(
                 accepted=False,
                 steps=steps,
-                message=f"Codigo sintaticamente INCORRETO no passo {step_num} com simbolo '{cur_sym}' (estado {state}).",
+                message=msg,
+                error_line=cur_line,
+                error_column=cur_col,
             )
 
         if act.startswith("s"):
@@ -487,6 +545,13 @@ def parse_tokens_lr(
                 message="Codigo sintaticamente CORRETO (ACEITO).",
             )
 
+def format_lr_item(item: LRItem, productions: List[Production]) -> str:
+    prod = productions[item.prod_index]
+    if prod.rhs == (EPSILON,):
+        return f"{prod.lhs} ::= •"
+    rhs_list = list(prod.rhs)
+    rhs_list.insert(item.dot, "•")
+    return f"{prod.lhs} ::= {' '.join(rhs_list)}"
 
 @dataclass
 class ParserGeneratorFramework:
@@ -499,6 +564,25 @@ class ParserGeneratorFramework:
     states: List[Set[LRItem]] = field(default_factory=list)
     transitions: Dict[Tuple[int, str], int] = field(default_factory=dict)
     slr_table: SLRTable = field(default_factory=SLRTable)
+
+    def first_follow_to_dict(self, include_augmented: bool = False) -> dict:
+        # Preserva a ordem em que os não-terminais aparecem nas produções
+        ordered_nts = list(dict.fromkeys(p.lhs for p in self.productions))
+        for nt in sorted(self.non_terminals):
+            if nt not in ordered_nts:
+                ordered_nts.append(nt)
+
+        if not include_augmented:
+            ordered_nts = [nt for nt in ordered_nts if nt != self.aug_start_nt]
+
+        def sort_syms(syms: Set[str]) -> List[str]:
+            # Mantém & e $ por último para facilitar a leitura
+            return sorted(syms, key=lambda s: (s in {EPSILON, EOF_SYM}, s))
+
+        return {
+            "first": {nt: sort_syms(self.first.get(nt, set())) for nt in ordered_nts},
+            "follow": {nt: sort_syms(self.follow.get(nt, set())) for nt in ordered_nts},
+        }
 
     def build_from_grammar(self, grammar_text: str) -> SLRTable:
         self.productions, self.aug_start_nt, self.non_terminals, self.terminals = parse_grammar_text(grammar_text)
@@ -519,7 +603,7 @@ class ParserGeneratorFramework:
         )
         return self.slr_table
 
-    def parse(self, tokens: List[Token], symbol_table: Optional[SymbolTable] = None) -> ParseResult:
+    def parse(self, tokens: List[Token], symbol_table: Optional[SymbolTable] = None, source_code: Optional[str] = None) -> ParseResult:
         return parse_tokens_lr(
             tokens=tokens,
             productions=self.productions,
@@ -527,4 +611,30 @@ class ParserGeneratorFramework:
             slr_table=self.slr_table,
             terminals=self.terminals,
             symbol_table=symbol_table,
+            source_code=source_code,
         )
+
+    def lr0_automaton_to_dict(self) -> dict:
+        estados = []
+        for idx, item_set in enumerate(self.states):
+            ordered_items = sorted(item_set, key=lambda it: (it.prod_index, it.dot))
+            estados.append({
+                "id": f"I{idx}",
+                "itens": [format_lr_item(it, self.productions) for it in ordered_items],
+            })
+
+        transicoes = [
+            {
+                "origem": f"I{src}",
+                "destino": f"I{dst}",
+                "simbolo": sym,
+            }
+            for (src, sym), dst in sorted(self.transitions.items())
+        ]
+
+        return {
+            "nome": "Coleção Canônica LR(0)",
+            "inicial": "I0",
+            "estados": estados,
+            "transicoes": transicoes,
+        }
